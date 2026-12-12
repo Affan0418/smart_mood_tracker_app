@@ -1,19 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/sentimen_result.dart';
+import '../services/history_storage_service.dart';
 import '../services/sentiment_api_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/gradient_pill_button.dart';
+import '../widgets/liquid_glass_card.dart';
 import 'processing_screen.dart';
 import 'result_screen.dart';
 
-class SampleMessage {
-  final String tag;
-  final String text;
+class SampleTagItem {
+  final String label;
+  final String sampleText;
 
-  const SampleMessage({
-    required this.tag,
-    required this.text,
+  const SampleTagItem({
+    required this.label,
+    required this.sampleText,
   });
 }
 
@@ -27,22 +29,26 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _messageController = TextEditingController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  final List<SentimentResult> _history = [];
+  List<SentimentResult> _history = [];
+  String? _selectedSampleTag;
 
   static const int _maxChars = 500;
 
-  final List<SampleMessage> _sampleMessages = const [
-    SampleMessage(
-      tag: 'Positif',
-      text: 'Makasih banyak yaa sudah mau bantuin, hari ini aku merasa jauh lebih tenang.',
+  final List<SampleTagItem> _sampleTags = const [
+    SampleTagItem(
+      label: 'Positif',
+      sampleText:
+          'Makasih banyak yaa sudah mau bantuin, hari ini aku merasa jauh lebih tenang.',
     ),
-    SampleMessage(
-      tag: 'Negatif',
-      text: 'Aku kecewa karena responnya lama banget dan tugas numpuk bikin stres.',
+    SampleTagItem(
+      label: 'Negatif',
+      sampleText:
+          'Aku kecewa karena responnya lama banget dan tugas numpuk bikin stres.',
     ),
-    SampleMessage(
-      tag: 'Uji Negasi',
-      text: 'Awalnya sempat cemas, tapi sekarang sudah tidak sedih dan tidak kecewa lagi.',
+    SampleTagItem(
+      label: 'Uji Negasi',
+      sampleText:
+          'Awalnya sempat cemas, tapi sekarang sudah tidak sedih dan tidak kecewa lagi.',
     ),
   ];
 
@@ -50,8 +56,39 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _messageController.addListener(() => setState(() {}));
-    // Cek status server otomatis saat layar dibuka
+    _loadSavedHistory();
     SentimentApiService.instance.checkConnection().then((_) {}, onError: (_) {});
+  }
+
+  Future<void> _loadSavedHistory() async {
+    final saved = await HistoryStorageService.instance.loadHistory();
+    if (!mounted) return;
+    setState(() {
+      _history = saved;
+    });
+  }
+
+  Future<void> _addAndPersistResult(SentimentResult result) async {
+    setState(() {
+      _history.insert(0, result);
+      _messageController.clear();
+      _selectedSampleTag = null;
+    });
+    await HistoryStorageService.instance.saveHistory(_history);
+  }
+
+  Future<void> _removeHistoryItem(int index) async {
+    setState(() {
+      _history.removeAt(index);
+    });
+    await HistoryStorageService.instance.saveHistory(_history);
+  }
+
+  Future<void> _clearAllHistory() async {
+    setState(() {
+      _history.clear();
+    });
+    await HistoryStorageService.instance.clearHistory();
   }
 
   @override
@@ -67,9 +104,12 @@ class _HomeScreenState extends State<HomeScreen> {
       _showSnackBar('Clipboard kosong.', isError: true);
       return;
     }
-    _messageController.text = pasted.length > _maxChars
-        ? pasted.substring(0, _maxChars)
-        : pasted;
+    setState(() {
+      _selectedSampleTag = null;
+      _messageController.text = pasted.length > _maxChars
+          ? pasted.substring(0, _maxChars)
+          : pasted;
+    });
   }
 
   void _startAnalysis() {
@@ -87,10 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => ProcessingScreen(
           text: text,
           onCompleted: (result) {
-            setState(() {
-              _history.insert(0, result);
-              _messageController.clear();
-            });
+            _addAndPersistResult(result);
           },
           onError: (errorMessage) {
             _showSnackBar(errorMessage, isError: true);
@@ -105,7 +142,8 @@ class _HomeScreenState extends State<HomeScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: isError ? AppColors.negativeRed : AppColors.deepPurple,
+        backgroundColor:
+            isError ? AppColors.negativeCoral : AppColors.deepNavy,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -119,93 +157,250 @@ class _HomeScreenState extends State<HomeScreen> {
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.cardSurface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-          title: const Text(
-            'Konfigurasi Backend AI',
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 17,
-              color: AppColors.textDark,
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Model: Logistic Regression (NumPy From Scratch)\n'
-                '• Chrome / Windows: http://127.0.0.1:5000\n'
-                '• HP Android (Wi-Fi): http://[IP_LAPTOP]:5000',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textMuted,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: urlController,
-                style: const TextStyle(fontSize: 13.5),
-                decoration: InputDecoration(
-                  labelText: 'Alamat Server Flask',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
+        builder: (ctx, setDialogState) => DefaultTabController(
+          length: 2,
+          child: AlertDialog(
+            backgroundColor: AppColors.pureWhite,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ToneSense AI Engine',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 17,
+                    color: AppColors.textDark,
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Status: $statusInfo',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.deepPurple,
+                const SizedBox(height: 10),
+                Container(
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppColors.softWhite,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.borderLight),
+                  ),
+                  child: TabBar(
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    dividerColor: Colors.transparent,
+                    indicator: BoxDecoration(
+                      color: AppColors.deepNavy,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    labelColor: Colors.white,
+                    unselectedLabelColor: AppColors.textMuted,
+                    labelStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    tabs: const [
+                      Tab(text: 'Benchmark Model'),
+                      Tab(text: 'Server API'),
+                    ],
+                  ),
                 ),
+              ],
+            ),
+            content: SizedBox(
+              width: 340,
+              height: 230,
+              child: TabBarView(
+                children: [
+                  SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.skyCyan.withValues(alpha: 0.20),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: AppColors.steelBlue.withValues(alpha: 0.30),
+                            ),
+                          ),
+                          child: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Champion: Logistic Regression (NumPy)',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.deepNavy,
+                                ),
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'Akurasi Uji: 87.44% (581 sampel uji)\n'
+                                'Hyperparameter: C = 5.0 • lr = 0.2 • epochs = 500',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.textDark,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Perbandingan 3 Kandidat Model (From Scratch):',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textDark,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        _buildBenchmarkRow(
+                          '1. Logistic Regression',
+                          '87.44% • Terpilih',
+                          true,
+                        ),
+                        _buildBenchmarkRow(
+                          '2. Support Vector Machine',
+                          'Linear Margin (Tuned C, lr)',
+                          false,
+                        ),
+                        _buildBenchmarkRow(
+                          '3. Multinomial Naive Bayes',
+                          'Laplace Smoothing (Tuned α)',
+                          false,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '• Chrome / Windows: http://127.0.0.1:5000\n'
+                          '• HP Android (Wi-Fi): http://[IP_LAPTOP]:5000',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                            height: 1.45,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: urlController,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: InputDecoration(
+                            labelText: 'Alamat Server Flask',
+                            filled: true,
+                            fillColor: AppColors.softWhite,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Status: $statusInfo',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.deepNavy,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            setDialogState(
+                                () => statusInfo = 'Menghubungkan...');
+                            try {
+                              final info = await SentimentApiService.instance
+                                  .checkConnection(urlController.text);
+                              setDialogState(() {
+                                statusInfo =
+                                    'Online (${info['vocab_size']} kosakata siap)';
+                              });
+                            } catch (_) {
+                              setDialogState(() {
+                                statusInfo =
+                                    'Offline. Pastikan python app_api.py jalan.';
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.wifi_tethering, size: 16),
+                          label: const Text('Tes Koneksi'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.deepNavy,
+                ),
+                onPressed: () {
+                  SentimentApiService.instance.baseUrl =
+                      urlController.text.trim();
+                  Navigator.pop(ctx);
+                  SentimentApiService.instance
+                      .checkConnection()
+                      .then((_) {}, onError: (_) {});
+                  _showSnackBar('Konfigurasi server diperbarui.');
+                },
+                child: const Text('Simpan IP'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                setDialogState(() => statusInfo = 'Menghubungkan...');
-                try {
-                  final info = await SentimentApiService.instance
-                      .checkConnection(urlController.text);
-                  setDialogState(() {
-                    statusInfo =
-                        'Online (${info['vocab_size']} kosakata siap)';
-                  });
-                } catch (_) {
-                  setDialogState(() {
-                    statusInfo = 'Offline. Pastikan py app_api.py berjalan.';
-                  });
-                }
-              },
-              child: const Text('Tes Koneksi'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.primaryPurple,
-              ),
-              onPressed: () {
-                SentimentApiService.instance.baseUrl =
-                    urlController.text.trim();
-                Navigator.pop(ctx);
-                SentimentApiService.instance
-                    .checkConnection()
-                    .then((_) {}, onError: (_) {});
-                _showSnackBar('Alamat server disimpan.');
-              },
-              child: const Text('Simpan'),
-            ),
-          ],
         ),
       ),
     );
+  }
+
+  Widget _buildBenchmarkRow(String title, String subtitle, bool isChampion) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppColors.softWhite,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.borderLight),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: isChampion ? FontWeight.w800 : FontWeight.w600,
+              color: AppColors.textDark,
+            ),
+          ),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: isChampion ? AppColors.steelBlue : AppColors.textMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatShortTime(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '${dt.day}/${dt.month} $h:$m';
   }
 
   @override
@@ -214,24 +409,28 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       key: _scaffoldKey,
+      backgroundColor: AppColors.pureWhite,
       drawer: _buildHistoryDrawer(),
-      body: Container(
-        decoration: AppTheme.mainBackgroundGradient,
+      body: LiquidGlassBackground(
         child: SafeArea(
           child: Column(
             children: [
-              // Custom AppBar dengan Live Status Pill
+              // Header
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 child: Row(
                   children: [
                     IconButton(
-                      tooltip: 'Riwayat Analisis (${_history.length})',
+                      tooltip: 'Riwayat Jurnal (${_history.length})',
                       icon: Badge(
                         isLabelVisible: _history.isNotEmpty,
                         label: Text('${_history.length}'),
-                        backgroundColor: AppColors.primaryPurple,
-                        child: const Icon(Icons.notes_rounded, size: 26),
+                        backgroundColor: AppColors.deepNavy,
+                        child: const Icon(
+                          Icons.menu_rounded,
+                          size: 24,
+                          color: AppColors.textDark,
+                        ),
                       ),
                       onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                     ),
@@ -246,13 +445,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                    // Live API Status Pill
                     ValueListenableBuilder<bool?>(
-                      valueListenable: SentimentApiService.instance.isOnlineNotifier,
+                      valueListenable:
+                          SentimentApiService.instance.isOnlineNotifier,
                       builder: (context, isOnline, _) {
                         final dotColor = isOnline == null
                             ? Colors.amber
-                            : (isOnline ? AppColors.positiveGreen : AppColors.negativeRed);
+                            : (isOnline
+                                ? AppColors.positiveTeal
+                                : AppColors.negativeCoral);
                         final label = isOnline == null
                             ? 'Cek'
                             : (isOnline ? 'Online' : 'Offline');
@@ -260,17 +461,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         return InkWell(
                           borderRadius: BorderRadius.circular(20),
                           onTap: _openInfoAndApiDialog,
-                          child: Container(
+                          child: LiquidGlassCard(
+                            radius: 20,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
+                              horizontal: 11,
                               vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.8),
-                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -289,7 +484,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
-                                    color: AppColors.textDark,
+                                    color: AppColors.deepNavy,
                                   ),
                                 ),
                               ],
@@ -306,9 +501,9 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 460),
+                    constraints: const BoxConstraints(maxWidth: 440),
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(22, 6, 22, 22),
+                      padding: const EdgeInsets.fromLTRB(22, 8, 22, 22),
                       child: Column(
                         children: [
                           Expanded(
@@ -316,63 +511,36 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  // Kartu Ringkasan Mood Sesi Ini
                                   if (_history.isNotEmpty) ...[
                                     _buildMoodSummaryCard(),
-                                    const SizedBox(height: 16),
+                                    const SizedBox(height: 18),
                                   ],
-
-                                  // Header Input + Quick Actions
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      const Text(
-                                        'Paste or type your message',
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.textDark,
-                                        ),
-                                      ),
-                                      Row(
-                                        children: [
-                                          _buildMiniAction(
-                                            icon: Icons.content_paste_rounded,
-                                            label: 'Paste',
-                                            onTap: _pasteFromClipboard,
-                                          ),
-                                          if (currentLen > 0) ...[
-                                            const SizedBox(width: 8),
-                                            _buildMiniAction(
-                                              icon: Icons.close_rounded,
-                                              label: 'Clear',
-                                              onTap: () =>
-                                                  _messageController.clear(),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ],
+                                  const Text(
+                                    'Paste or type your message',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textDark,
+                                    ),
                                   ),
                                   const SizedBox(height: 10),
 
-                                  // Kotak Input Glassmorphic
-                                  Container(
+                                  // Kartu Input Liquid Glass
+                                  LiquidGlassCard(
+                                    radius: 20,
                                     padding: const EdgeInsets.fromLTRB(
                                         16, 14, 16, 12),
-                                    decoration: AppTheme.glassCard(
-                                      radius: 20,
-                                      color: AppColors.cardInput,
-                                    ),
                                     child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
                                       children: [
                                         TextField(
                                           controller: _messageController,
                                           maxLines: 5,
                                           maxLength: _maxChars,
+                                          onChanged: (_) {
+                                            if (_selectedSampleTag != null) {
+                                              _selectedSampleTag = null;
+                                            }
+                                          },
                                           style: const TextStyle(
                                             fontSize: 14,
                                             color: AppColors.textDark,
@@ -390,22 +558,100 @@ class _HomeScreenState extends State<HomeScreen> {
                                             isDense: true,
                                           ),
                                         ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          '$currentLen/$_maxChars',
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            color: AppColors.textMuted,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              '$currentLen/$_maxChars',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color: AppColors.textMuted,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            Row(
+                                              children: [
+                                                if (currentLen > 0) ...[
+                                                  InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                    onTap: () {
+                                                      setState(() {
+                                                        _messageController
+                                                            .clear();
+                                                        _selectedSampleTag =
+                                                            null;
+                                                      });
+                                                    },
+                                                    child: const Padding(
+                                                      padding:
+                                                          EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2,
+                                                      ),
+                                                      child: Text(
+                                                        'Clear',
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: AppColors
+                                                              .textMuted,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                ],
+                                                InkWell(
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  onTap: _pasteFromClipboard,
+                                                  child: const Padding(
+                                                    padding:
+                                                        EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                      vertical: 2,
+                                                    ),
+                                                    child: Row(
+                                                      children: [
+                                                        Icon(
+                                                          Icons
+                                                              .content_paste_rounded,
+                                                          size: 14,
+                                                          color: AppColors
+                                                              .steelBlue,
+                                                        ),
+                                                        SizedBox(width: 4),
+                                                        Text(
+                                                          'Paste',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: AppColors
+                                                                .deepNavy,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(height: 20),
+                                  const SizedBox(height: 18),
 
+                                  // Sample Tags Liquid Glass
                                   const Text(
-                                    'Contoh pesan cepat:',
+                                    'Sample Tags:',
                                     style: TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w700,
@@ -413,79 +659,61 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 10),
-
-                                  ..._sampleMessages.map((item) {
-                                    final tag = item.tag;
-                                    final text = item.text;
-                                    final isPos = tag == 'Positif';
-                                    final isNeg = tag == 'Negatif';
-                                    final tagColor = isPos
-                                        ? AppColors.positiveGreen
-                                        : (isNeg
-                                            ? AppColors.negativeRed
-                                            : AppColors.primaryPurple);
-
-                                    return Padding(
-                                      padding:
-                                          const EdgeInsets.only(bottom: 10),
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(16),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: _sampleTags.map((tag) {
+                                      final isSelected =
+                                          _selectedSampleTag == tag.label;
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(20),
                                         onTap: () {
-                                          _messageController.text = text;
+                                          setState(() {
+                                            _selectedSampleTag = tag.label;
+                                            _messageController.text =
+                                                tag.sampleText;
+                                          });
                                         },
-                                        child: Container(
-                                          width: double.infinity,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                            vertical: 11,
-                                          ),
-                                          decoration: AppTheme.glassCard(
-                                            radius: 16,
-                                            color: AppColors.cardInput,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Container(
+                                        child: isSelected
+                                            ? Container(
                                                 padding:
                                                     const EdgeInsets.symmetric(
-                                                  horizontal: 8,
-                                                  vertical: 3,
+                                                  horizontal: 14,
+                                                  vertical: 7,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: tagColor.withValues(
-                                                      alpha: 0.14),
+                                                  color: AppColors.deepNavy,
                                                   borderRadius:
-                                                      BorderRadius.circular(8),
+                                                      BorderRadius.circular(20),
                                                 ),
                                                 child: Text(
-                                                  tag,
-                                                  style: TextStyle(
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: tagColor,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                child: Text(
-                                                  '"$text"',
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
+                                                  tag.label,
                                                   style: const TextStyle(
                                                     fontSize: 12.5,
-                                                    fontWeight: FontWeight.w600,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              )
+                                            : LiquidGlassCard(
+                                                radius: 20,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 14,
+                                                  vertical: 7,
+                                                ),
+                                                child: Text(
+                                                  tag.label,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
                                                     color: AppColors.textDark,
                                                   ),
                                                 ),
                                               ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  }),
+                                      );
+                                    }).toList(),
+                                  ),
                                 ],
                               ),
                             ),
@@ -509,80 +737,45 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildMiniAction({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 13.5, color: AppColors.deepPurple),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.deepPurple,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildMoodSummaryCard() {
     final pos = _history.where((e) => e.label == 1).length;
     final neg = _history.where((e) => e.label == 0).length;
     final total = _history.length;
     final posRatio = total == 0 ? 0.5 : pos / total;
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: AppTheme.glassCard(radius: 18),
+    return LiquidGlassCard(
+      width: double.infinity,
+      radius: 20,
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Ringkasan Mood Sesi Ini',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textDark,
-                ),
-              ),
-              Text(
-                '$pos Positif • $neg Negatif',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ],
+          const Text(
+            'Ringkasan Mood:',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textMuted,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
+          Text(
+            '$pos Positif  •  $neg Negatif',
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textDark,
+            ),
+          ),
+          const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: LinearProgressIndicator(
               value: posRatio,
               minHeight: 7,
-              backgroundColor: AppColors.negativeRed.withValues(alpha: 0.35),
+              backgroundColor: AppColors.trackMuted,
               valueColor:
-                  const AlwaysStoppedAnimation<Color>(AppColors.positiveGreen),
+                  const AlwaysStoppedAnimation<Color>(AppColors.skyCyan),
             ),
           ),
         ],
@@ -592,94 +785,128 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHistoryDrawer() {
     return Drawer(
-      backgroundColor: AppColors.cardSurface,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Riwayat Analisis',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textDark,
-                    ),
-                  ),
-                  if (_history.isNotEmpty)
-                    TextButton(
-                      onPressed: () => setState(() => _history.clear()),
-                      child: const Text('Hapus'),
-                    ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            if (_history.isEmpty)
-              const Expanded(
-                child: Center(
-                  child: Text(
-                    'Belum ada riwayat pesan yang dianalisis.',
-                    style: TextStyle(fontSize: 13, color: AppColors.textMuted),
-                  ),
-                ),
-              )
-            else
-              Expanded(
-                child: ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: _history.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final item = _history[index];
-                    final isPos = item.label == 1;
-                    final badgeColor = item.label == -1
-                        ? AppColors.neutralSlate
-                        : (isPos
-                            ? AppColors.positiveGreen
-                            : AppColors.negativeRed);
-
-                    return ListTile(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      tileColor: Colors.white.withValues(alpha: 0.75),
-                      title: Text(
-                        item.originalText,
+      backgroundColor: AppColors.pureWhite,
+      child: LiquidGlassBackground(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Riwayat Jurnal',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: Text(
-                        '${item.displaySentiment} • ${item.confidence.toStringAsFixed(0)}%',
                         style: TextStyle(
-                          fontSize: 12,
-                          color: badgeColor,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textDark,
                         ),
                       ),
-                      trailing: const Icon(Icons.chevron_right, size: 20),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ResultScreen(result: item),
-                          ),
-                        );
-                      },
-                    );
-                  },
+                    ),
+                    if (_history.isNotEmpty)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: _clearAllHistory,
+                        child: const Text('Hapus Semua'),
+                      ),
+                  ],
                 ),
               ),
-          ],
+              const Divider(height: 1, color: AppColors.borderLight),
+              if (_history.isEmpty)
+                const Expanded(
+                  child: Center(
+                    child: Text(
+                      'Belum ada riwayat pesan tersimpan.',
+                      style:
+                          TextStyle(fontSize: 13, color: AppColors.textMuted),
+                    ),
+                  ),
+                )
+              else
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: _history.length,
+                    separatorBuilder: (_, index) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final item = _history[index];
+                      final isPos = item.label == 1;
+                      final badgeColor = item.label == -1
+                          ? AppColors.neutralSlate
+                          : (isPos
+                              ? AppColors.positiveTeal
+                              : AppColors.negativeCoral);
+
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ResultScreen(result: item),
+                            ),
+                          );
+                        },
+                        child: LiquidGlassCard(
+                          radius: 16,
+                          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.originalText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textDark,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${item.displaySentiment} (${item.confidence.toStringAsFixed(0)}%) • ${_formatShortTime(item.timestamp)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: badgeColor,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Hapus item',
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 19,
+                                  color: AppColors.textMuted,
+                                ),
+                                onPressed: () => _removeHistoryItem(index),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

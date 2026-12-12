@@ -3,12 +3,13 @@ import 'package:flutter/material.dart';
 import '../models/sentimen_result.dart';
 import '../services/sentiment_api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/liquid_glass_card.dart';
 import 'result_screen.dart';
 
 class ProcessingScreen extends StatefulWidget {
   final String text;
-  final void Function(SentimentResult result) onCompleted;
-  final void Function(String errorMessage) onError;
+  final ValueChanged<SentimentResult> onCompleted;
+  final ValueChanged<String> onError;
 
   const ProcessingScreen({
     super.key,
@@ -21,179 +22,164 @@ class ProcessingScreen extends StatefulWidget {
   State<ProcessingScreen> createState() => _ProcessingScreenState();
 }
 
-class _ProcessingScreenState extends State<ProcessingScreen>
-    with SingleTickerProviderStateMixin {
+class _ProcessingScreenState extends State<ProcessingScreen> {
   double _progress = 0.12;
-  Timer? _progressTimer;
-  bool _cancelled = false;
-  late final AnimationController _pulseController;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
-
-    _startProgressAnimation();
-    _runPrediction();
+    _startProgressSimulation();
+    _executeInference();
   }
 
-  void _startProgressAnimation() {
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 60), (timer) {
+  void _startProgressSimulation() {
+    _timer = Timer.periodic(const Duration(milliseconds: 90), (timer) {
       if (!mounted) return;
       setState(() {
-        if (_progress < 0.94) {
-          _progress += (0.95 - _progress) * 0.08;
+        if (_progress < 0.88) {
+          _progress += 0.04;
         }
       });
     });
   }
 
-  String _getPipelineStage(int percent) {
-    if (percent < 40) return '1/3 • Preprocessing & Negation Scope...';
-    if (percent < 75) return '2/3 • Pembobotan Vektor TF-IDF...';
-    return '3/3 • Inferensi Logistic Regression...';
-  }
-
-  Future<void> _runPrediction() async {
+  Future<void> _executeInference() async {
     try {
-      final result =
-          await SentimentApiService.instance.analyzeMessage(widget.text);
+      final resultFuture =
+          SentimentApiService.instance.analyzeMessage(widget.text);
+      final minDelay = Future.delayed(const Duration(milliseconds: 950));
+      final results = await Future.wait([resultFuture, minDelay]);
 
-      if (_cancelled || !mounted) return;
-      _progressTimer?.cancel();
+      if (!mounted) return;
+      _timer?.cancel();
       setState(() => _progress = 1.0);
 
-      await Future.delayed(const Duration(milliseconds: 300));
-      if (_cancelled || !mounted) return;
+      await Future.delayed(const Duration(milliseconds: 220));
+      if (!mounted) return;
 
-      widget.onCompleted(result);
+      final sentimentResult = results[0] as SentimentResult;
+      widget.onCompleted(sentimentResult);
+
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (_) => ResultScreen(result: result)),
+        MaterialPageRoute(
+          builder: (_) => ResultScreen(result: sentimentResult),
+        ),
       );
-    } catch (_) {
-      if (_cancelled || !mounted) return;
-      _progressTimer?.cancel();
+    } catch (e) {
+      _timer?.cancel();
+      if (!mounted) return;
       Navigator.pop(context);
       widget.onError(
-        'Gagal terhubung ke ${SentimentApiService.instance.baseUrl}. Pastikan py app_api.py sedang berjalan.',
+        'Server AI tidak terjangkau. Pastikan python app_api.py aktif.',
       );
     }
   }
 
   @override
   void dispose() {
-    _cancelled = true;
-    _progressTimer?.cancel();
-    _pulseController.dispose();
+    _timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final percentInt = (_progress * 100).round().clamp(1, 100);
+    final percent = (_progress * 100).round();
 
     return Scaffold(
+      backgroundColor: AppColors.pureWhite,
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-          onPressed: () {
-            _cancelled = true;
-            Navigator.pop(context);
-          },
-        ),
+        automaticallyImplyLeading: false,
         title: const Text('Analyzing...'),
       ),
-      extendBodyBehindAppBar: true,
-      body: Container(
-        decoration: AppTheme.mainBackgroundGradient,
+      body: LiquidGlassBackground(
         child: SafeArea(
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 28),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    // Animated Radar Pulse + Ikon Otak AI
-                    AnimatedBuilder(
-                      animation: _pulseController,
-                      builder: (context, child) {
-                        final scale = 1.0 + (_pulseController.value * 0.08);
-                        return Transform.scale(
-                          scale: scale,
-                          child: Container(
-                            width: 204,
-                            height: 204,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white.withValues(alpha: 0.16),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.35),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Center(
-                              child: Container(
-                                width: 148,
-                                height: 148,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white.withValues(alpha: 0.22),
-                                ),
-                                child: const Icon(
-                                  Icons.psychology_outlined,
-                                  size: 86,
-                                  color: AppColors.primaryPurple,
+                    LiquidGlassCard(
+                      radius: 90,
+                      padding: const EdgeInsets.all(14),
+                      child: SizedBox(
+                        width: 146,
+                        height: 146,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            SizedBox(
+                              width: 134,
+                              height: 134,
+                              child: CircularProgressIndicator(
+                                value: _progress,
+                                strokeWidth: 7,
+                                backgroundColor: AppColors.trackMuted,
+                                valueColor: const AlwaysStoppedAnimation<Color>(
+                                  AppColors.steelBlue,
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                            Container(
+                              width: 94,
+                              height: 94,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AppColors.deepNavy,
+                              ),
+                              child: const Icon(
+                                Icons.psychology_outlined,
+                                size: 48,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 28),
                     const Text(
-                      'Sedang menganalisis pesan Anda',
+                      'Sedang menganalisis\npesan Anda',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 15.5,
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                         color: AppColors.textDark,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _getPipelineStage(percentInt),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.deepPurple,
-                      ),
-                    ),
-                    const SizedBox(height: 30),
-                    Text(
-                      '$percentInt%',
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primaryPurple,
+                        height: 1.3,
                       ),
                     ),
                     const SizedBox(height: 8),
+                    const Text(
+                      'TF-IDF Vectorizer & Logistic Regression',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      '$percent%',
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.deepNavy,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(8),
                       child: LinearProgressIndicator(
                         value: _progress,
-                        minHeight: 9,
-                        backgroundColor: Colors.white.withValues(alpha: 0.5),
+                        minHeight: 7,
+                        backgroundColor: AppColors.trackMuted,
                         valueColor: const AlwaysStoppedAnimation<Color>(
-                          AppColors.primaryPurple,
+                          AppColors.deepNavy,
                         ),
                       ),
                     ),

@@ -54,14 +54,29 @@ class SentimentApiService {
       final rawWords = (data['top_words'] as List?) ?? [];
       final parsedWords = rawWords.map((w) => WordScore.fromJson(w)).toList();
 
+      double probPos = (data['prob_positif'] as num? ?? 50.0).toDouble();
+      double probNeg = (data['prob_negatif'] as num? ?? 50.0).toDouble();
+      double conf = (data['confidence'] as num? ?? 50.0).toDouble();
+      int parsedLabel = (data['label'] as num? ?? -1).toInt();
+      String sentimentText = (data['sentiment'] ?? 'Netral').toString();
+
+      // Kunci ke Neutral jika skor seimbang (50% vs 50%) atau tidak ada kata yang cocok
+      if ((probPos - probNeg).abs() < 1.0 || parsedWords.isEmpty) {
+        probPos = 50.0;
+        probNeg = 50.0;
+        conf = 50.0;
+        parsedLabel = -1;
+        sentimentText = 'Netral';
+      }
+
       return SentimentResult(
         originalText: text,
         cleanedText: (data['cleaned_text'] ?? '').toString(),
-        sentimentLabel: (data['sentiment'] ?? 'Netral').toString(),
-        label: (data['label'] as num? ?? -1).toInt(),
-        confidence: (data['confidence'] as num? ?? 50.0).toDouble(),
-        probPositif: (data['prob_positif'] as num? ?? 50.0).toDouble(),
-        probNegatif: (data['prob_negatif'] as num? ?? 50.0).toDouble(),
+        sentimentLabel: sentimentText,
+        label: parsedLabel,
+        confidence: conf,
+        probPositif: probPos,
+        probNegatif: probNeg,
         bias: (data['bias'] as num? ?? 0.0).toDouble(),
         topWords: parsedWords,
         timestamp: DateTime.now(),
