@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
-class GradientPillButton extends StatelessWidget {
+class GradientPillButton extends StatefulWidget {
   final String label;
   final IconData? icon;
   final bool iconAfterText;
@@ -16,41 +16,80 @@ class GradientPillButton extends StatelessWidget {
   });
 
   @override
+  State<GradientPillButton> createState() => _GradientPillButtonState();
+}
+
+class _GradientPillButtonState extends State<GradientPillButton> {
+  bool _isPressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.deepNavy,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
+    final enabled = widget.onPressed != null;
+
+    return GestureDetector(
+      onTapDown: enabled ? (_) => setState(() => _isPressed = true) : null,
+      onTapUp: enabled
+          ? (_) {
+              setState(() => _isPressed = false);
+              widget.onPressed?.call();
+            }
+          : null,
+      onTapCancel: enabled ? () => setState(() => _isPressed = false) : null,
+      child: AnimatedScale(
+        scale: _isPressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: double.infinity,
+          height: 54,
+          decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(28),
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null && !iconAfterText) ...[
-              Icon(icon, size: 19, color: AppColors.skyCyan),
-              const SizedBox(width: 8),
-            ],
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.2,
-              ),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: enabled
+                  ? const [AppColors.steelBlue, AppColors.deepNavy]
+                  : [
+                      AppColors.textMuted.withValues(alpha: 0.4),
+                      AppColors.textMuted.withValues(alpha: 0.5),
+                    ],
             ),
-            if (icon != null && iconAfterText) ...[
-              const SizedBox(width: 8),
-              Icon(icon, size: 19, color: Colors.white),
+            boxShadow: enabled
+                ? [
+                    BoxShadow(
+                      color: AppColors.deepNavy.withValues(
+                        alpha: _isPressed ? 0.16 : 0.26,
+                      ),
+                      blurRadius: _isPressed ? 10 : 18,
+                      offset: Offset(0, _isPressed ? 4 : 8),
+                    ),
+                  ]
+                : [],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.icon != null && !widget.iconAfterText) ...[
+                Icon(widget.icon, size: 19, color: AppColors.skyCyan),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                widget.label,
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  letterSpacing: 0.25,
+                ),
+              ),
+              if (widget.icon != null && widget.iconAfterText) ...[
+                const SizedBox(width: 8),
+                Icon(widget.icon, size: 19, color: AppColors.skyCyan),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
