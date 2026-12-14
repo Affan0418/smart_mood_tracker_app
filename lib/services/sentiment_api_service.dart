@@ -9,8 +9,7 @@ class SentimentApiService {
   SentimentApiService._();
   static final SentimentApiService instance = SentimentApiService._();
 
-  // Default 127.0.0.1 agar langsung terhubung saat dijalankan di Chrome / Windows
-  String baseUrl = 'http://127.0.0.1:5000';
+  String baseUrl = 'https://majid04.pythonanywhere.com';
 
   // Notifier status koneksi live untuk badge di AppBar
   final ValueNotifier<bool?> isOnlineNotifier = ValueNotifier<bool?>(null);
@@ -20,7 +19,7 @@ class SentimentApiService {
     try {
       final response = await http
           .get(Uri.parse('$targetUrl/'))
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         isOnlineNotifier.value = true;
